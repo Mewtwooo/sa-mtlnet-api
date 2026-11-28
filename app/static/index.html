@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SA-MTLNet demo</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f2;--card:#fcfcfb;--ink:#1c1b19;--muted:#63615b;--line:#dddbd4;--series:#2a78d6;--track:#e9e8e3;--note:#fff4d6;--note-ink:#5c4300}
+@media(prefers-color-scheme:dark){:root{--bg:#121211;--card:#1a1a19;--ink:#f1f0ec;--muted:#a5a39b;--line:#383733;--series:#3987e5;--track:#2b2a28;--note:#3a2f10;--note-ink:#f6dfa0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 18px 40px}
+h1{font-size:28px;line-height:1.2;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:0 0 12px}
+.muted{color:var(--muted);font-size:14px}
+.note{background:var(--note);color:var(--note-ink);padding:10px 14px;border-radius:8px;margin:14px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:block;font-size:14px;color:var(--muted)}
+select,button{font:inherit;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{cursor:pointer}
+button.primary{background:#1f5fae;border-color:#1f5fae;color:#fff;font-weight:600}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid var(--series);outline-offset:2px}
+svg{display:block;width:100%;height:auto;touch-action:pan-y}
+svg text{fill:var(--muted);font-size:13px}
+.plot{position:relative}
+.tip{position:absolute;top:4px;pointer-events:none;background:var(--ink);color:var(--card);font-size:13px;padding:3px 8px;border-radius:6px;white-space:nowrap;transform:translateX(-50%)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin-bottom:18px}
+.big{font-size:30px;font-weight:650;line-height:1.2}
+.cap{text-transform:capitalize}
+.row{display:grid;grid-template-columns:90px 1fr 64px;gap:10px;align-items:center;margin:7px 0}
+.row span:first-child{text-transform:capitalize}
+.row span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.track{background:var(--track);height:14px;border-radius:0 4px 4px 0}
+.fill{background:var(--series);height:100%;border-radius:0 4px 4px 0}
+[hidden]{display:none!important}
+a{color:var(--series)}
+pre{white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:150px;overflow:auto}
+</style>
+</head>
+<body><main>
+<h1>SA-MTLNet demo</h1>
+<p class="muted">Wood type and density from one terahertz spectrum.</p>
+<div class="note" id="note">Checking the model source…</div>
+
+<section class="card"><h2>Choose a sample</h2>
+ <div class="controls">
+  <div><label for="cls">Wood type</label><select id="cls"></select></div>
+  <button id="next">Next sample</button>
+  <button id="go" class="primary">Predict</button>
+ </div></section>
+
+<section class="card"><h2>Spectrum (512 bands)</h2>
+ <div class="plot"><svg id="plot" viewBox="0 0 900 270" role="img" aria-label="Spectrum amplitude by band"></svg><div class="tip" id="tip" hidden></div></div>
+ <details><summary>Show values</summary><pre id="values"></pre></details></section>
+
+<section class="card" aria-live="polite"><h2>Prediction</h2>
+ <p id="msg" class="muted">Loading samples…</p>
+ <div id="out" hidden>
+  <div class="tiles">
+   <div><div class="muted">Wood type</div><div class="big cap" id="pc"></div><div class="muted" id="tc"></div></div>
+   <div><div class="muted">Density</div><div class="big" id="pd"></div><div class="muted" id="td"></div></div>
+   <div><div class="muted">Server time</div><div class="big" id="ms"></div></div>
+  </div>
+  <h2>Class probabilities</h2><div id="bars"></div>
+  <p class="muted" id="att" style="margin-top:14px"></p>
+ </div></section>
+<p class="muted"><a href="/docs">API docs</a> · <a href="/model/info">Model info</a> · <a href="/monitoring/drift">Drift</a> · <a href="/monitoring/latency">Latency</a></p>
+</main>
+<script>
+const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
+const M = {l: 54, r: 14, t: 14, b: 42}, H = 270, LAST = 511;
+let data, cur, idx = 0, run = 0, yr, W = 900;
+const x = i => M.l + i / LAST * (W - M.l - M.r);
+const y = v => M.t + (yr[1] - v) / (yr[1] - yr[0]) * (H - M.t - M.b);
+
+function el(name, attrs, text) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  $('plot').append(e);
+  return e;
+}
+
+function draw() {
+  const s = cur.spectrum;
+  W = innerWidth < 600 ? 380 : 900;
+  $('plot').setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  $('plot').replaceChildren();
+  for (let i = 0; i <= 4; i++) {
+    const v = yr[0] + (yr[1] - yr[0]) * i / 4;
+    el('line', {x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: 'var(--line)'});
+    el('text', {x: M.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, v.toFixed(2));
+  }
+  [0, 128, 256, 384, LAST].forEach(b => el('text', {x: x(b), y: H - 22, 'text-anchor': b === LAST ? 'end' : 'middle'}, b));
+  el('text', {x: (M.l + W - M.r) / 2, y: H - 4, 'text-anchor': 'middle'}, 'Band (amplitude in arbitrary units)');
+  el('path', {d: s.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(''),
+    fill: 'none', stroke: 'var(--series)', 'stroke-width': 2, 'stroke-linejoin': 'round'});
+  const c = el('line', {y1: M.t, y2: H - M.b, stroke: 'var(--muted)', visibility: 'hidden'});
+  $('plot').onpointermove = e => {
+    const r = $('plot').getBoundingClientRect();
+    const i = Math.max(0, Math.min(LAST, Math.round(((e.clientX - r.left) / r.width * W - M.l) / (W - M.l - M.r) * LAST)));
+    c.setAttribute('x1', x(i)); c.setAttribute('x2', x(i)); c.setAttribute('visibility', 'visible');
+    $('tip').hidden = false;
+    $('tip').style.left = Math.max(70, Math.min(r.width - 70, x(i) / W * r.width)) + 'px';
+    $('tip').textContent = 'Band ' + i + ': ' + s[i].toFixed(3);
+  };
+  $('plot').onpointerleave = () => { c.setAttribute('visibility', 'hidden'); $('tip').hidden = true; };
+  $('values').textContent = s.join(', ');
+}
+
+function pick() {
+  const a = data.samples.filter(s => s.wood_class === $('cls').value);
+  cur = a[idx % a.length];
+  run++;
+  draw();
+  $('out').hidden = true; $('msg').hidden = false;
+  $('msg').textContent = 'Press Predict to run the model.';
+  $('go').disabled = false;
+}
+
+function bar(name, v) {
+  const row = document.createElement('div'), a = document.createElement('span'), n = document.createElement('span');
+  const track = document.createElement('div'), fill = document.createElement('div');
+  row.className = 'row'; track.className = 'track'; fill.className = 'fill';
+  a.textContent = name; n.textContent = (v * 100).toFixed(1) + '%';
+  fill.style.width = v * 100 + '%';
+  track.append(fill); row.append(a, track, n);
+  return row;
+}
+
+async function predict() {
+  const id = ++run, s = cur;
+  $('go').disabled = true; $('msg').hidden = false; $('msg').textContent = 'Running…';
+  try {
+    const r = await fetch('/predict', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({spectrum: s.spectrum})});
+    if (!r.ok) throw new Error('the server returned ' + r.status);
+    const p = (await r.json()).prediction;
+    if (id !== run) return;
+    $('pc').textContent = p.wood_class;
+    $('tc').textContent = (p.wood_class === s.wood_class ? '✓ Correct. ' : '✗ Incorrect. ') + 'Actual: ' + s.wood_class;
+    $('pd').textContent = p.density_kg_m3.toFixed(0) + ' kg/m³';
+    $('td').textContent = 'Actual: ' + s.density.toFixed(0) + ' kg/m³';
+    $('ms').textContent = Number(r.headers.get('X-Process-Time-ms')).toFixed(1) + ' ms';
+    $('bars').replaceChildren(...Object.entries(p.class_probabilities).map(([k, v]) => bar(k, v)));
+    $('att').textContent = 'PCA components with the highest attention: ' +
+      p.top_attention_components.map(c => '#' + c.component + ' (' + c.weight.toFixed(2) + ')').join(', ');
+    $('out').hidden = false; $('msg').hidden = true;
+  } catch (e) {
+    if (id === run) { $('out').hidden = true; $('msg').textContent = 'Prediction failed: ' + e.message + '. Try again.'; }
+  } finally {
+    if (id === run) $('go').disabled = false;
+  }
+}
+
+addEventListener('resize', () => { if (cur) draw(); });
+$('cls').onchange = () => { idx = 0; pick(); };
+$('next').onclick = () => { idx++; pick(); };
+$('go').onclick = predict;
+$('go').disabled = $('next').disabled = true;
+
+fetch('/model/info').then(r => r.json()).then(m => {
+  $('note').textContent = m.trained_on === 'synthetic-demo'
+    ? 'Synthetic demo: the spectra and the model training data are computer-generated. These are not research results.'
+    : 'Model ' + m.model_version + ', trained on ' + m.trained_on + '. The sample spectra on this page are still synthetic.';
+}).catch(() => { $('note').textContent = 'Could not read the model source. The sample spectra are synthetic.'; });
+
+fetch('/static/samples.json').then(r => r.json()).then(d => {
+  data = d;
+  const all = d.samples.flatMap(s => s.spectrum);
+  yr = [Math.floor(Math.min(...all) * 5) / 5, Math.ceil(Math.max(...all) * 5) / 5];
+  d.classes.forEach(c => $('cls').append(new Option(c[0].toUpperCase() + c.slice(1), c)));
+  $('next').disabled = false;
+  pick();
+}).catch(() => { $('msg').textContent = 'Could not load the samples. Reload the page.'; });
+</script>
+</body></html>

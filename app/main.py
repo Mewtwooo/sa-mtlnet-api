@@ -15,7 +15,8 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .drift import DriftMonitor
 from .inference import Predictor
@@ -26,6 +27,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
 log = logging.getLogger("sa_mtlnet")
 
 ARTIFACT_DIR = os.getenv("ARTIFACT_DIR", os.path.join(os.path.dirname(__file__), "..", "artifacts"))
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 state: dict = {}
 
 
@@ -44,6 +46,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="SA-MTLNet Inference API", version="1.0.0", lifespan=lifespan,
               description="Non-destructive wood classification and density estimation from terahertz spectra. "
                           "The model source is shown at /model/info (synthetic-demo = not real data).")
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.exception_handler(RequestValidationError)
@@ -83,6 +88,11 @@ def _check_lengths(spectra: list[list[float]]) -> None:
     bad = [i for i, s in enumerate(spectra) if len(s) != n]
     if bad:
         raise HTTPException(status_code=422, detail=f"each spectrum must have {n} bands; bad indices: {bad[:10]}")
+
+
+@app.get("/", include_in_schema=False)
+def demo_page():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/health")

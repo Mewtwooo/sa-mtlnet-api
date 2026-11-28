@@ -83,3 +83,14 @@ def test_drift_detects_shift(client, samples):
 def test_latency_endpoint(client):
     lat = client.get("/monitoring/latency").json()
     assert lat["count"] > 0
+
+
+def test_demo_page_and_samples(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "SA-MTLNet demo" in page.text
+    data = client.get("/static/samples.json").json()
+    assert len(data["samples"]) == 25
+    for s in data["samples"]:
+        assert len(s["spectrum"]) == 512 and s["wood_class"] in data["classes"]
+    r = client.post("/predict", json={"spectrum": data["samples"][0]["spectrum"]})
+    assert r.status_code == 200

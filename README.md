@@ -21,12 +21,15 @@ raw spectrum (512) ─► StandardScaler ─► PCA (80) ─► Spectral Attenti
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/` | Visual demo page (synthetic samples) |
 | GET | `/health` | Liveness check plus whether the model is loaded |
 | GET | `/model/info` | Version, bands, PCA variance kept, test metrics, training source |
 | POST | `/predict` | One spectrum `{"spectrum": [512 floats]}` |
 | POST | `/predict/batch` | Up to 256 spectra `{"spectra": [[...], ...]}` |
 | GET | `/monitoring/drift` | Input drift on the PCA features plus predicted-class distribution |
 | GET | `/monitoring/latency` | p50 / p95 / max latency over the last 1000 predictions |
+
+Live demo: https://sa-mtlnet-api.onrender.com (free tier, about a minute to wake)
 
 Interactive docs: `http://127.0.0.1:8000/docs`
 
