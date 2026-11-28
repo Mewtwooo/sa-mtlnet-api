@@ -1,0 +1,4 @@
+-r requirements.txt
+pandas==3.0.3
+pytest>=8.0
+httpx>=0.27
